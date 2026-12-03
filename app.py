@@ -4,34 +4,28 @@ pygame.init()
 WIDTH = 800
 HEIGHT = 600
 
+def find_linear_equation(x1, y1, x2, y2):
+    m = (y1 - y2) / (x1 - x2) ## acount for 0 later
+    b = y1 - m * x1
+    return [m, b, min(x1, x2), max(x1, x2)]  # Return the slope, y-intercept, and the range of x values
+
 class Object:
     def __init__(self):
         self.vertices = []
-        # self.edge_points = []
         self.polygon_centroid_coord = [0, 0]
         self.closed = False
+        self.edges = []
+        self.lowest_y = 0
+        self.highest_y = 0
 
+    def x_range(self):
+        xs = [v[0] for v in self.vertices]
+        return min(xs), max(xs)
+    
     def add_vertex(self, x, y):
         self.vertices.append((x, y))
         print(f"Vertex added: ({x}, {y})")
-    """
-    def find_edge_points(self):
-        num_vertices = len(self.vertices)
-        for i in range(num_vertices):
-            start_vertex = self.vertices[i]
-            end_vertex = self.vertices[(i + 1) % num_vertices]  # Wrap around to the first vertex
-
-
-            if end_vertex[0] == start_vertex[0]: # special case for vertical line
-                for y in range(min(start_vertex[1], end_vertex[1]), max(start_vertex[1], end_vertex[1]) + 1):
-                    self.edge_points.append((start_vertex[0], y))
-
-            m = (end_vertex[1] - start_vertex[1]) / (end_vertex[0] - start_vertex[0])
-            b = start_vertex[1] - m * start_vertex[0]
-            for x in range(start_vertex[0], end_vertex[0] + 1):
-                y = int(m * x + b)
-                self.edge_points.append((x, y))
-    """
+    
     def draw_object(self):
         if not self.closed:
             for vertex in self.vertices:
@@ -40,8 +34,33 @@ class Object:
             for i in range(len(self.vertices)):
                 start_vertex = self.vertices[i]
                 end_vertex = self.vertices[(i + 1) % len(self.vertices)]  # Wrap around to the first vertex
+
+                edge = find_linear_equation(start_vertex[0], start_vertex[1], end_vertex[0], end_vertex[1])
+                self.edges.append(edge)
+                
                 pygame.draw.line(screen, (255, 255, 255), start_vertex, end_vertex, 2)
 
+    def close(self):
+        if len(self.vertices) < 3:
+            return
+        self.closed = True
+        self.build_edges()
+        self.calculate_centroid_coord()
+
+    def build_edges(self):
+        self.edges = []
+        for i in range(len(self.vertices)):
+            start_vertex = self.vertices[i]
+            end_vertex = self.vertices[(i + 1) % len(self.vertices)]  # Wrap around to the first vertex
+            edge = find_linear_equation(start_vertex[0], start_vertex[1], end_vertex[0], end_vertex[1])
+            self.edges.append(edge)
+
+    def bottom_at(self, x):
+        """Lowest point of the shape on screen (largest y) at this x, or None."""
+        ys = [m * x + b for m, b, x_min, x_max in self.edges
+              if x_min <= x <= x_max]
+        return max(ys) if ys else None
+        
     def calculate_centroid_coord(self):
         if not self.vertices:
             return (0, 0)
@@ -65,14 +84,16 @@ class Object:
         C_y /= (6 * A)
 
         self.polygon_centroid_coord = [C_x, C_y]
-        return [C_x, C_y]
 
-    def draw_balance(self):
-        if self.closed and self.polygon_centroid_coord:
+    def draw_balance(self, screen, guesser):
+        if self.closed and self.polygon_centroid_coord and guesser.guessed:
             cx = int(self.polygon_centroid_coord[0])
             # triangle fulcrum with its tip at the bottom of the shape
             # find connection point at specific x
 
+            bottom = self.bottom_at(cx)
+
+            """
             # two lowest vertices on screen (largest y)
             bottom_vertex1, bottom_vertex2 = sorted(self.vertices, key=lambda v: v[1], reverse=True)[:2]
 
@@ -83,12 +104,12 @@ class Object:
                 m = (bottom_vertex1[1] - bottom_vertex2[1]) / (bottom_vertex1[0] - bottom_vertex2[0])
                 b = bottom_vertex1[1] - m * bottom_vertex1[0]
                 bottom = m*cx + b + 3
-                
+            """ 
 
             tip = (cx, bottom)
             left = (cx - 20, bottom + 40)
             right = (cx + 20, bottom + 40)
-            pygame.draw.polygon(screen, (255, 0, 0), [tip, left, right])
+            pygame.draw.polygon(screen, (0, 0, 100), [tip, left, right])
 
 
 class Guesser:
@@ -97,61 +118,42 @@ class Guesser:
         self.guessed = False
         self.guesses = 0
         self.guess = 0
+        self.correct = False
 
-    def draw_guessing(self):
-        mouse_x, mouse_y = pygame.mouse.get_pos()
+    def draw_guessing(self, screen, object):
         if self.guessing:
-            bottom_vertex1, bottom_vertex2 = sorted(object.vertices, key=lambda v: v[1], reverse=True)[:2]
+            mouse_x = pygame.mouse.get_pos()[0]
+            x_min, x_max = object.x_range()
 
-            if bottom_vertex1[0] < bottom_vertex2[0]:
-                left_vertex, right_vertex = bottom_vertex1, bottom_vertex2
-            else:
-                left_vertex, right_vertex = bottom_vertex2, bottom_vertex1
+            if mouse_x < x_min:
+                mouse_x = x_min
+            elif mouse_x > x_max:
+                mouse_x = x_max
 
-
-            if right_vertex[0] == left_vertex[0]:
-                    bottom = max(right_vertex[1], left_vertex[1])
-            else:
-                if mouse_x < left_vertex[0]:
-                    mouse_x = left_vertex[0]
-                elif mouse_x > right_vertex[0]:
-                    mouse_x = right_vertex[0]
-
-                m = (bottom_vertex1[1] - bottom_vertex2[1]) / (bottom_vertex1[0] - bottom_vertex2[0])
-                b = bottom_vertex1[1] - m * bottom_vertex1[0]
-                bottom = m * mouse_x + b + 2
+            bottom = object.bottom_at(mouse_x) + 3
 
             tip = (mouse_x, bottom)
             left = (mouse_x - 20, bottom + 40)
             right = (mouse_x + 20, bottom + 40)
             pygame.draw.polygon(screen, (100, 0, 0), [tip, left, right])
 
-    def draw_guessed(self):
+    def draw_guessed(self, screen, object):
         mouse_x = self.guess
         if self.guessed:
             bottom_vertex1, bottom_vertex2 = sorted(object.vertices, key=lambda v: v[1], reverse=True)[:2]
 
-            if bottom_vertex1[0] < bottom_vertex2[0]:
-                left_vertex, right_vertex = bottom_vertex1, bottom_vertex2
-            else:
-                left_vertex, right_vertex = bottom_vertex2, bottom_vertex1
+
+            bottom = object.bottom_at(self.guess)
             
-            if right_vertex[0] == left_vertex[0]:
-                bottom = max(right_vertex[1], left_vertex[1])
-            else:
-                if mouse_x < left_vertex[0]:
-                    mouse_x = left_vertex[0]
-                elif mouse_x > right_vertex[0]:
-                    mouse_x = right_vertex[0]
-            
-                m = (bottom_vertex1[1] - bottom_vertex2[1]) / (bottom_vertex1[0] - bottom_vertex2[0])
-                b = bottom_vertex1[1] - m * bottom_vertex1[0]
-                bottom = m * mouse_x + b + 2
             
             tip = (mouse_x, bottom)
             left = (mouse_x - 20, bottom + 40)
             right = (mouse_x + 20, bottom + 40)
-            pygame.draw.polygon(screen, (100, 0, 0), [tip, left, right])
+            if mouse_x > object.polygon_centroid_coord[0] - 15 and mouse_x < object.polygon_centroid_coord[0] + 15:
+                pygame.draw.polygon(screen, (0, 255, 0), [tip, left, right])
+            else:
+                pygame.draw.polygon(screen, (255, 0, 0), [tip, left, right])
+
             
 
             
@@ -179,17 +181,16 @@ while run:
 
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_SPACE:
-                object.closed = True
-                object.polygon_centroid_coord = object.calculate_centroid_coord()
+                object.close()
             if event.key == pygame.K_g and object.closed:
                 guesser.guessing = True
                 guesser.guesses += 1
 
     screen.fill((0, 0, 0))
     object.draw_object()
-    object.draw_balance()
-    guesser.draw_guessing()
-    guesser.draw_guessed()
+    object.draw_balance(screen, guesser)
+    guesser.draw_guessing(screen, object)
+    guesser.draw_guessed(screen, object)
     pygame.display.flip()
     clock.tick(60)
 pygame.quit()
